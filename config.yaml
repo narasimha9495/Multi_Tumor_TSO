@@ -1,0 +1,39 @@
+# Every run reads this file and copies it into the run folder,
+# so any result can be traced back to the exact settings that produced it.
+
+seed: 42
+
+data:
+  # "tiles"  -> tiles_dir already holds <class>/<patient_id>_<n>.png
+  # "wsi"    -> wsi_dir holds whole-slide images, tile them first (needs OpenSlide)
+  mode: tiles
+  tiles_dir: data/tiles
+  wsi_dir: data/wsi
+  tile_size: 224
+  stain_norm: true
+  min_tissue_frac: 0.25      # discard tiles that are mostly background
+  split: [0.7, 0.15, 0.15]   # train / val / test, BY PATIENT
+
+features:
+  backbone: resnet50         # resnet50 | uni2 | virchow2 | dummy
+  batch_size: 64
+  out_dir: features
+
+search:
+  n_pop: 30
+  n_iter: 100
+  n_runs: 30                 # independent repeats for mean +/- std
+  archive_cap: 100
+  eval_subsample: 3000       # tiles used inside the fitness function
+  cv_folds: 3
+  algorithms: [mo_tso, mo_pso, mo_ga, mo_gwo]
+
+classify:
+  hidden: 256
+  dropout: 0.3
+  epochs: 30
+  lr: 0.001
+  conf_threshold: 0.80
+
+paths:
+  runs_dir: runs

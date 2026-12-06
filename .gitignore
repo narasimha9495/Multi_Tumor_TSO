@@ -1,0 +1,16 @@
+venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# never commit these - they will blow past GitHub file limits
+data/
+features/
+runs/
+*.npy
+*.npz
+*.h5
+*.pt
+*.pth
+*.svs
+*.ndpi
