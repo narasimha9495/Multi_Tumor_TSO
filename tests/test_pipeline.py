@@ -1,3 +1,9 @@
+"""
+The tests that matter. Run before every commit.
+
+    python -m pytest tests/ -v
+"""
+
 import sys
 from pathlib import Path
 
@@ -6,6 +12,7 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src import algorithms, data, evaluate, search  # noqa: E402
 
@@ -40,6 +47,8 @@ def test_leakage_is_raised_not_warned():
     df.loc[df.index[1], "split"] = "train"
     with pytest.raises(AssertionError, match="PATIENT LEAKAGE"):
         data.assert_patient_disjoint(df)
+
+
 def test_split_works_when_to_numpy_is_read_only():
     """Newer pandas hands back a read-only view; shuffling it must still work."""
     orig = pd.Index.to_numpy
@@ -66,6 +75,7 @@ def test_no_split_is_ever_empty(n_patients):
 def test_too_few_patients_raises_rather_than_silently_emptying():
     with pytest.raises(AssertionError, match="EMPTY SPLIT"):
         data.patient_level_split(_fake_manifest(n_patients=3), (0.7, 0.15, 0.15), seed=0)
+
 
 def test_dominance():
     assert search.dominates(np.array([0.1, 0.2]), np.array([0.2, 0.3]))
@@ -128,3 +138,89 @@ def test_slide_aggregation():
     assert list(ids) == ["p1", "p2"]
     assert list(preds) == [0, 1]
     assert conf[0] == pytest.approx(0.85)
+
+
+# --------------------------------------------------------------------------
+# Dataset audit: the gate that decides whether a candidate dataset is usable
+# --------------------------------------------------------------------------
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import audit_dataset  # noqa: E402
+
+
+def _records(pairs):
+    """pairs: list of (filename, class). Patient is parsed from the name."""
+    from src.data import patient_id_from
+    return [(f"/x/{c}/{f}", c, patient_id_from(f), f) for f, c in pairs]
+
+
+def test_audit_accepts_proper_tcga_naming():
+    pairs = []
+    for ci, cls in enumerate(["BRCA", "LUAD", "LGG"]):
+        for p in range(5):
+            for t in range(4):
+                pairs.append((f"TCGA-{chr(65+ci)}{chr(65+p)}-{1000+p:04d}-01Z_t{t}.png", cls))
+    assert audit_dataset.check_patient_ids(_records(pairs))["ok"]
+
+
+def test_audit_rejects_sequential_names_that_collapse_to_one_id():
+    """img_00001.png all parse to 'img' - looks grouped, is meaningless."""
+    pairs = [(f"img_{i:05d}.png", c)
+             for c in ["brain", "breast", "lung"] for i in range(40)]
+    out = audit_dataset.check_patient_ids(_records(pairs))
+    assert not out["ok"]
+    assert out["cross_class"], "an id spanning classes must be detected"
+
+
+def test_audit_rejects_names_with_no_grouping_at_all():
+    """Every tile its own patient - the other direction of the same failure."""
+    pairs = [(f"{i:05d}-unique-{i}.png", c)
+             for c in ["brain", "breast"] for i in range(30)]
+    out = audit_dataset.check_patient_ids(_records(pairs))
+    assert not out["ok"]
+
+
+def test_audit_flags_a_patient_appearing_under_two_classes():
+    pairs = [("TCGA-AA-1000-01Z_t0.png", "BRCA"),
+             ("TCGA-AA-1000-01Z_t1.png", "LUAD")]
+    for p in range(1, 12):
+        for c in ["BRCA", "LUAD", "LGG"]:
+            for t in range(3):
+                pairs.append((f"TCGA-B{chr(65+p)}-{2000+p:04d}-01Z_t{t}.png", c))
+    out = audit_dataset.check_patient_ids(_records(pairs))
+    assert not out["ok"]
+    assert "TCGA-AA-1000" in out["cross_class"]
+
+
+def test_manifest_reads_tcga_ut_nested_layout(tmp_path):
+    """
+    TCGA-UT nests as <class>/<resolution>/<barcode>/<region>.jpg, so the
+    barcode is a folder, not part of the filename. Parsing the filename
+    alone would give every tile the id 'region'.
+    """
+    from PIL import Image
+    import numpy as np
+
+    rng = np.random.default_rng(0)
+    for ci, cls in enumerate(["Breast_invasive_carcinoma", "Lung_adenocarcinoma"]):
+        for res in ["0", "3"]:
+            for p in range(4):
+                pid = f"TCGA-{chr(65 + ci)}{chr(72 + p)}-A0B{p}"
+                d = tmp_path / cls / res / pid
+                d.mkdir(parents=True)
+                for t in range(3):
+                    arr = rng.integers(0, 255, (16, 16, 3), dtype=np.uint8)
+                    Image.fromarray(arr).save(d / f"region-{t}-256.jpg")
+
+    df = data.build_manifest(tmp_path, resolution="0")
+    assert len(df) == 2 * 4 * 3, "resolution filter did not isolate one magnification"
+    assert df.patient.str.startswith("TCGA-").all(), "barcode not recovered from folder"
+    assert df.patient.nunique() == 8
+    assert (df.groupby("patient").label.nunique() == 1).all()
+
+
+def test_manifest_rejects_a_missing_resolution_folder(tmp_path):
+    (tmp_path / "BRCA" / "0").mkdir(parents=True)
+    (tmp_path / "LUAD" / "0").mkdir(parents=True)
+    with pytest.raises(FileNotFoundError, match="resolution"):
+        data.build_manifest(tmp_path, resolution="9")

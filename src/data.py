@@ -21,6 +21,9 @@ import pandas as pd
 IMG_EXT = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 
 
+BARCODE = re.compile(r"(TCGA-[A-Z0-9]{2}-[A-Z0-9]{4})", re.IGNORECASE)
+
+
 def patient_id_from(filename):
     """
     TCGA barcodes identify a patient in their first three hyphen groups:
@@ -28,14 +31,42 @@ def patient_id_from(filename):
     Anything else falls back to the part before the first underscore.
     """
     stem = Path(filename).stem
-    m = re.match(r"(TCGA-[A-Z0-9]{2}-[A-Z0-9]{4})", stem, re.IGNORECASE)
+    m = BARCODE.match(stem)
     if m:
         return m.group(1).upper()
     return stem.split("_")[0]
 
 
-def build_manifest(tiles_dir):
-    """Walk <tiles_dir>/<class>/*.png into a DataFrame."""
+def patient_id_from_path(path, class_dir):
+    """
+    Find the patient anywhere between the class folder and the file.
+
+    Layouts differ. A flat export puts the barcode in the filename:
+        BRCA/TCGA-BH-A0B3-01Z_tile_0042.png
+    TCGA-UT puts it in a folder, two levels down, with the filename
+    carrying only a region index:
+        Breast_invasive_carcinoma/0/TCGA-BH-A0B3/region-1-256.jpg
+
+    Parsing only the filename on the second layout gives every tile the
+    id "region", which looks grouped and is meaningless. So check the
+    folders first, nearest to the file, and fall back to the filename.
+    """
+    path = Path(path)
+    for part in reversed(path.relative_to(class_dir).parts[:-1]):
+        m = BARCODE.match(part)
+        if m:
+            return m.group(1).upper()
+    return patient_id_from(path.name)
+
+
+def build_manifest(tiles_dir, resolution=None):
+    """
+    Walk <tiles_dir>/<class>/**/* into a DataFrame, at any nesting depth.
+
+    resolution: for TCGA-UT, the magnification subfolder to keep ("0" is
+    0.5 um/pixel, roughly 20x, which is what the pathology foundation
+    models expect). Leave as None for a flat layout.
+    """
     tiles_dir = Path(tiles_dir)
     if not tiles_dir.exists():
         raise FileNotFoundError(
@@ -45,13 +76,21 @@ def build_manifest(tiles_dir):
 
     rows = []
     for class_dir in sorted(p for p in tiles_dir.iterdir() if p.is_dir()):
-        for img in sorted(class_dir.iterdir()):
+        root = class_dir / str(resolution) if resolution is not None else class_dir
+        if resolution is not None and not root.exists():
+            raise FileNotFoundError(
+                f"{root} not found. config.data.resolution is set to "
+                f"{resolution!r}, but {class_dir.name} has no such subfolder. "
+                f"Found: {[p.name for p in class_dir.iterdir() if p.is_dir()][:6]}"
+            )
+
+        for img in sorted(root.rglob("*")):
             if img.suffix.lower() not in IMG_EXT:
                 continue
             rows.append({
                 "path": str(img),
                 "label": class_dir.name,
-                "patient": patient_id_from(img.name),
+                "patient": patient_id_from_path(img, class_dir),
             })
 
     if not rows:

@@ -14,3 +14,6 @@ runs/
 *.pth
 *.svs
 *.ndpi
+*.zip
+*.tar
+doctor_out.txt
