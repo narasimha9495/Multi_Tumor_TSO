@@ -4,8 +4,7 @@
 seed: 42
 
 data:
-  # "tiles"  -> tiles_dir already holds <class>/<patient_id>_<n>.png
-  # "wsi"    -> wsi_dir holds whole-slide images, tile them first (needs OpenSlide)
+  resolution: "0"
   mode: tiles
   tiles_dir: data/tiles
   wsi_dir: data/wsi

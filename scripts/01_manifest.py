@@ -1,9 +1,3 @@
-"""
-Build the manifest and perform the patient-level split.
-
-    python scripts/01_manifest.py
-"""
-
 import sys
 from pathlib import Path
 
@@ -15,7 +9,8 @@ def main():
     cfg = configs.load()
     configs.set_seed(cfg.seed)
 
-    df = data.build_manifest(cfg.data.tiles_dir)
+    df = data.build_manifest(cfg.data.tiles_dir,
+                             resolution=cfg.data.get('resolution'))
     print(f"found {len(df)} tiles, {df.patient.nunique()} patients, "
           f"{df.label.nunique()} classes")
 
