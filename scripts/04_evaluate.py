@@ -1,3 +1,10 @@
+"""
+Train the final classifier on the knee-point feature subset and report
+tile-level and slide-level results on the held-out test split.
+
+    python scripts/04_evaluate.py
+"""
+
 import argparse
 import json
 import sys
@@ -25,7 +32,19 @@ def main():
     pte = np.load(fdir / "test_patients.npy", allow_pickle=True)
 
     sdir = Path(cfg.paths.runs_dir) / f"search_{backbone}"
-    masks = np.load(sdir / f"{args.algorithm}_masks.npy")
+    mfile = sdir / f"{args.algorithm}_masks.npy"
+    if not mfile.exists():
+        ck = sdir / "_runs"
+        done = len(list(ck.glob(f"{args.algorithm}_*.npz"))) if ck.exists() else 0
+        total = len(list(ck.glob("*.npz"))) if ck.exists() else 0
+        raise SystemExit(
+            f"\n  {mfile} does not exist yet.\n"
+            f"  Stage 03 writes it only after ALL runs of {args.algorithm} finish.\n"
+            f"  Checkpointed so far: {done} run(s) of {args.algorithm}, "
+            f"{total} overall.\n"
+            f"  Let stage 03 finish, then run this again.\n")
+
+    masks = np.load(mfile)
     objs = np.load(sdir / f"{args.algorithm}_objectives.npy")
 
     k = evaluate.knee_point(objs)

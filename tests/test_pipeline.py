@@ -224,3 +224,40 @@ def test_manifest_rejects_a_missing_resolution_folder(tmp_path):
     (tmp_path / "LUAD" / "0").mkdir(parents=True)
     with pytest.raises(FileNotFoundError, match="resolution"):
         data.build_manifest(tmp_path, resolution="9")
+
+
+def test_fitness_estimators_agree_on_ranking():
+    """
+    The search uses a cheap proxy; it only has to RANK subsets like the
+    real classifier would. If that correlation ever breaks, the selected
+    features stop being meaningful.
+    """
+    from scipy.stats import spearmanr
+
+    rng = np.random.default_rng(0)
+    y = rng.integers(0, 6, 400)
+    X = rng.normal(0, 1, (400, 128)).astype(np.float32)
+    for c in range(6):
+        X[y == c, :25] += c * 0.9
+
+    masks = []
+    for _ in range(12):
+        k = int(rng.integers(10, 90))
+        m = np.zeros(128, int)
+        m[rng.choice(128, k, replace=False)] = 1
+        masks.append(m)
+
+    f_fast = search.Fitness(X, y, subsample=None, seed=0, estimator="centroid")
+    f_ref = search.Fitness(X, y, subsample=None, seed=0, estimator="knn")
+    a = [f_fast(m)[0] for m in masks]
+    b = [f_ref(m)[0] for m in masks]
+
+    rho, _ = spearmanr(a, b)
+    assert rho > 0.7, f"fitness proxies disagree on ranking (rho={rho:.2f})"
+
+
+def test_unknown_estimator_is_rejected():
+    rng = np.random.default_rng(0)
+    with pytest.raises(KeyError, match="estimator"):
+        search.Fitness(rng.normal(size=(40, 8)), rng.integers(0, 2, 40),
+                       estimator="magic")
