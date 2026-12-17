@@ -10,8 +10,11 @@ and the same seed sequence, which is the only way the comparison holds up.
 
 import argparse
 import json
+import os
 import sys
 import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -20,12 +23,42 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src import algorithms, configs, evaluate, features, search  # noqa: E402
 
 
+def subsample(X, y, n, seed):
+    """
+    Draw this run's evaluation sample in the PARENT.
+
+    Passing the full feature matrix to each worker pickles ~780 MB per
+    task; across 30 runs that is tens of gigabytes of copying and the
+    machine thrashes. The fitness function only ever looks at a few
+    thousand rows, so send those instead - about 12 MB.
+    """
+    if not n or len(X) <= n:
+        return X, y
+    idx = np.random.default_rng(seed).choice(len(X), n, replace=False)
+    return X[idx], y[idx]
+
+
+def one_run(task, algo, cfg, n_pop, n_iter, estimator):
+    """One independent repeat. Module level so ProcessPoolExecutor can pickle it."""
+    seed, Xs, ys = task
+    fit = search.Fitness(Xs, ys, n_folds=cfg.search.cv_folds,
+                         subsample=None, seed=seed, estimator=estimator)
+    masks, objs, _ = algorithms.REGISTRY[algo](
+        fit, n_pop=n_pop, n_iter=n_iter,
+        archive_cap=cfg.search.archive_cap, seed=seed)
+    return (evaluate.hypervolume_2d(objs), masks, objs, fit.cache_hit_rate)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--backbone", default=None)
     ap.add_argument("--runs", type=int, default=None)
     ap.add_argument("--iters", type=int, default=None)
     ap.add_argument("--pop", type=int, default=None)
+    ap.add_argument("--estimator", default="centroid", choices=["centroid", "knn"],
+                    help="fitness proxy for the search; the real head is stage 04")
+    ap.add_argument("--jobs", type=int, default=0,
+                    help="parallel runs; 0 = all cores but one")
     args = ap.parse_args()
 
     cfg = configs.load()
@@ -47,25 +80,73 @@ def main():
     hv = {a: [] for a in cfg.search.algorithms}
     summary = []
 
+    # On Windows every worker re-imports numpy/scipy/sklearn from scratch
+    # and each one's DLLs count against the system commit limit, so a large
+    # pool dies with "the paging file is too small" long before it runs out
+    # of RAM. Eight is plenty: the work is CPU-bound and already fast.
+    cores = os.cpu_count() or 2
+    jobs = args.jobs or min(8, max(1, cores - 1))
+    jobs = min(jobs, n_runs)          # more workers than runs buys nothing
+
+    # Without this each worker's BLAS starts one thread per core, so 8
+    # workers on a 32-core box ask for 256 threads and spend their time
+    # context-switching. One thread each, parallelism comes from the pool.
+    for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+                "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+        os.environ[var] = "1"
+    sub = cfg.search.eval_subsample
+
+    # Each run gets its own sample, drawn here, so every algorithm sees an
+    # identical sample for the same run index and the comparison is fair.
+    tasks = [(cfg.seed + r, *subsample(X, y, sub, cfg.seed + r))
+             for r in range(n_runs)]
+    mb = tasks[0][1].nbytes / 1e6
+    print(f"estimator={args.estimator}, {jobs} of {cores} core(s), "
+          f"{tasks[0][1].shape[0]} rows/run ({mb:.0f} MB per task)\n")
+
+    ckpt_dir = run_dir / "_runs"
+    ckpt_dir.mkdir(exist_ok=True)
+
     for algo in cfg.search.algorithms:
-        fn = algorithms.REGISTRY[algo]
         t0 = time.time()
+        work = partial(one_run, algo=algo, cfg=cfg,
+                       n_pop=n_pop, n_iter=n_iter, estimator=args.estimator)
 
-        for r in range(n_runs):
-            seed = cfg.seed + r
-            fit = search.Fitness(X, y, n_folds=cfg.search.cv_folds,
-                                 subsample=cfg.search.eval_subsample, seed=seed)
-            masks, objs, _ = fn(fit, n_pop=n_pop, n_iter=n_iter,
-                                archive_cap=cfg.search.archive_cap, seed=seed)
+        # Resume: a finished run is on disk, so a crash costs the runs in
+        # flight, not the hours already spent.
+        todo = [(r, t) for r, t in enumerate(tasks)
+                if not (ckpt_dir / f"{algo}_{r:03d}.npz").exists()]
+        done_already = n_runs - len(todo)
+        if done_already:
+            print(f"{algo:>8}: {done_already} run(s) already on disk, resuming")
 
-            hv[algo].append(evaluate.hypervolume_2d(objs))
-            if r == 0:
-                np.save(run_dir / f"{algo}_masks.npy", masks)
-                np.save(run_dir / f"{algo}_objectives.npy", objs)
+        def save(r, res):
+            np.savez_compressed(ckpt_dir / f"{algo}_{r:03d}.npz",
+                                hv=res[0], masks=res[1], objs=res[2],
+                                cache=res[3])
+
+        if jobs > 1 and len(todo) > 1:
+            with ProcessPoolExecutor(max_workers=jobs) as ex:
+                futures = {ex.submit(work, t): r for r, t in todo}
+                for i, fut in enumerate(as_completed(futures), 1):
+                    save(futures[fut], fut.result())
+                    if i % 5 == 0 or i == len(todo):
+                        print(f"{algo:>8}: {i}/{len(todo)} runs "
+                              f"({time.time()-t0:.0f}s)")
+        else:
+            for i, (r, t) in enumerate(todo, 1):
+                save(r, work(t))
+                print(f"{algo:>8}: {i}/{len(todo)} runs ({time.time()-t0:.0f}s)")
+
+        loaded = [np.load(ckpt_dir / f"{algo}_{r:03d}.npz") for r in range(n_runs)]
+        hv[algo] = [float(d["hv"]) for d in loaded]
+        masks, objs, cache = loaded[0]["masks"], loaded[0]["objs"], float(loaded[0]["cache"])
+        np.save(run_dir / f"{algo}_masks.npy", masks)
+        np.save(run_dir / f"{algo}_objectives.npy", objs)
 
         s = evaluate.summarise_front(objs, masks, X.shape[1])
         s.update(algorithm=algo, runs=n_runs, seconds=round(time.time() - t0, 1),
-                 cache_hit_rate=round(fit.cache_hit_rate, 3))
+                 cache_hit_rate=round(cache, 3), estimator=args.estimator)
         summary.append(s)
         print(f"{algo:>8}: hv {np.mean(hv[algo]):.4f} +/- {np.std(hv[algo], ddof=1) if n_runs > 1 else 0:.4f} "
               f"| knee {s['knee_features']} feats @ {s['knee_accuracy']:.4f} "
