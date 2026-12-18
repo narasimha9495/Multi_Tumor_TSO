@@ -6,6 +6,7 @@ Build the paper figures from whatever stages 03 and 04 have produced.
 Writes 300 dpi PNGs to runs/figures_<backbone>/:
     pareto_fronts.png     accuracy against subset size, all algorithms
     hypervolume.png       the 30-run distribution per algorithm
+    convergence.png       hypervolume per iteration, mean and IQR
     confusion_matrix.png  31x31, needs stage 04
     per_class_f1.png      which cancers are hard, needs stage 04
 
@@ -99,6 +100,62 @@ def fig_pareto(search_dir, out, D):
                     textcoords="offset points", color=colour,
                     fontsize=9.5, va="center", annotation_clip=False)
     ax.set_ylim(lo, max(hi, ends[-1][1] + gap * 0.5))
+    fig.tight_layout()
+    fig.savefig(out, bbox_inches="tight", facecolor="white")
+    plt.close(fig)
+    return out
+
+
+def fig_convergence(search_dir, out):
+    """
+    Mean hypervolume per iteration, with a band for the spread across
+    runs. A single run's trace is noise; the band is the honest picture.
+    """
+    series = []
+    for algo, (colour, marker, label) in SERIES.items():
+        f = search_dir / f"{algo}_curves.npy"
+        if f.exists():
+            series.append((np.load(f), colour, marker, label))
+    if not series:
+        return None
+
+    fig, ax = plt.subplots(figsize=(7.6, 4.4), dpi=300)
+    style(ax)
+    ends = []
+
+    for curves, colour, marker, label in series:
+        it = np.arange(1, curves.shape[1] + 1)
+        mean = curves.mean(0)
+        lo = np.percentile(curves, 25, axis=0)
+        hi = np.percentile(curves, 75, axis=0)
+        ax.fill_between(it, lo, hi, color=colour, alpha=0.13, linewidth=0)
+        ax.plot(it, mean, color=colour, linewidth=2.0, zorder=3)
+        step = max(1, len(it) // 8)
+        ax.plot(it[::step], mean[::step], linestyle="none", marker=marker,
+                markersize=4.5, color=colour, markeredgecolor="white",
+                markeredgewidth=0.6, zorder=4)
+        ends.append([it[-1], mean[-1], label, colour])
+
+    ax.set_xlabel("iteration", color=MUTED, fontsize=10)
+    ax.set_ylabel("hypervolume", color=MUTED, fontsize=10)
+    n = series[0][0].shape[0]
+    ax.set_title(f"Convergence: mean over {n} runs, shaded interquartile range",
+                 color=INK, fontsize=12, loc="left", pad=12)
+    ax.margins(x=0.04)
+
+    lo_y, hi_y = ax.get_ylim()
+    gap = (hi_y - lo_y) * 0.062
+    ends.sort(key=lambda e: e[1])
+    for i in range(1, len(ends)):
+        if ends[i][1] - ends[i - 1][1] < gap:
+            ends[i][1] = ends[i - 1][1] + gap
+    x_label = ax.get_xlim()[1]
+    for _, y, label, colour in ends:
+        ax.annotate(label, (x_label, y), xytext=(8, 0),
+                    textcoords="offset points", color=colour,
+                    fontsize=9.5, va="center", annotation_clip=False)
+    ax.set_ylim(lo_y, max(hi_y, ends[-1][1] + gap * 0.5))
+
     fig.tight_layout()
     fig.savefig(out, bbox_inches="tight", facecolor="white")
     plt.close(fig)
@@ -264,6 +321,9 @@ def main():
     search_dir = runs / f"search_{backbone}"
     if search_dir.exists():
         p = fig_pareto(search_dir, out_dir / "pareto_fronts.png", D)
+        if p:
+            made.append(p)
+        p = fig_convergence(search_dir, out_dir / "convergence.png")
         if p:
             made.append(p)
         rf = search_dir / "results.json"

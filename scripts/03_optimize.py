@@ -38,15 +38,30 @@ def subsample(X, y, n, seed):
     return X[idx], y[idx]
 
 
-def one_run(task, algo, cfg, n_pop, n_iter, estimator):
+def one_run(task, algo, cfg, n_pop, n_iter, estimator, transfer="s_position",
+            leader_scale=3.0, ga_mut=1.0):
     """One independent repeat. Module level so ProcessPoolExecutor can pickle it."""
+    # Windows spawns workers, so each one re-imports src.search with the
+    # module default. The mode has to be set inside the worker or the
+    # --transfer flag silently does nothing.
+    search.TRANSFER = transfer
+    search.LEADER_SCALE = leader_scale
+    algorithms.GA_MUT_SCALE = ga_mut
+
     seed, Xs, ys = task
     fit = search.Fitness(Xs, ys, n_folds=cfg.search.cv_folds,
                          subsample=None, seed=seed, estimator=estimator)
-    masks, objs, _ = algorithms.REGISTRY[algo](
+    masks, objs, history = algorithms.REGISTRY[algo](
         fit, n_pop=n_pop, n_iter=n_iter,
         archive_cap=cfg.search.archive_cap, seed=seed)
-    return (evaluate.hypervolume_2d(objs), masks, objs, fit.cache_hit_rate)
+
+    # Collapse each iteration's archive to one number so the convergence
+    # curve comes out of the same job. Keeping whole archives would be
+    # ~160 KB a run for a figure that only needs the trace.
+    curve = np.array([evaluate.hypervolume_2d(f) for f in history],
+                     dtype=np.float32)
+    return (evaluate.hypervolume_2d(objs), masks, objs,
+            fit.cache_hit_rate, curve)
 
 
 def main():
@@ -57,6 +72,16 @@ def main():
     ap.add_argument("--pop", type=int, default=None)
     ap.add_argument("--estimator", default="centroid", choices=["centroid", "knn"],
                     help="fitness proxy for the search; the real head is stage 04")
+    ap.add_argument("--transfer", default="s_position",
+                    choices=["s_position", "v_step", "v_position"],
+                    help="continuous -> binary mapping; v_position is the "
+                         "broken arm, kept for the ablation")
+    ap.add_argument("--leader-scale", type=float, default=3.0,
+                    help="magnitude a leader's mask is written at. Larger = a "
+                         "sharper copy, so leader-following methods can reach "
+                         "sparser subsets")
+    ap.add_argument("--ga-mut", type=float, default=1.0,
+                    help="GA mutation rate as a multiple of 1/D")
     ap.add_argument("--jobs", type=int, default=0,
                     help="parallel runs; 0 = all cores but one")
     args = ap.parse_args()
@@ -101,16 +126,27 @@ def main():
     tasks = [(cfg.seed + r, *subsample(X, y, sub, cfg.seed + r))
              for r in range(n_runs)]
     mb = tasks[0][1].nbytes / 1e6
-    print(f"estimator={args.estimator}, {jobs} of {cores} core(s), "
+    print(f"estimator={args.estimator}, transfer={args.transfer}, "
+          f"leader_scale={args.leader_scale:g}, ga_mut={args.ga_mut:g}x, "
+          f"{jobs} of {cores} core(s), "
           f"{tasks[0][1].shape[0]} rows/run ({mb:.0f} MB per task)\n")
 
-    ckpt_dir = run_dir / "_runs"
+    # The checkpoint directory is keyed by everything that changes a result.
+    # run_dir is a stable path, so a bare "_runs" would let a new run silently
+    # resume from checkpoints produced under a different transfer function or
+    # a different budget - mixing arms and reporting the blend as one result.
+    tag = (f"{args.transfer}_{args.estimator}_p{n_pop}_i{n_iter}"
+           f"_L{args.leader_scale:g}_m{args.ga_mut:g}")
+    ckpt_dir = run_dir / f"_runs_{tag}"
     ckpt_dir.mkdir(exist_ok=True)
+    print(f"checkpoints -> {ckpt_dir.name}\n")
 
     for algo in cfg.search.algorithms:
         t0 = time.time()
-        work = partial(one_run, algo=algo, cfg=cfg,
-                       n_pop=n_pop, n_iter=n_iter, estimator=args.estimator)
+        work = partial(one_run, algo=algo, cfg=cfg, n_pop=n_pop,
+                       n_iter=n_iter, estimator=args.estimator,
+                       transfer=args.transfer,
+                       leader_scale=args.leader_scale, ga_mut=args.ga_mut)
 
         # Resume: a finished run is on disk, so a crash costs the runs in
         # flight, not the hours already spent.
@@ -123,7 +159,7 @@ def main():
         def save(r, res):
             np.savez_compressed(ckpt_dir / f"{algo}_{r:03d}.npz",
                                 hv=res[0], masks=res[1], objs=res[2],
-                                cache=res[3])
+                                cache=res[3], curve=res[4])
 
         if jobs > 1 and len(todo) > 1:
             with ProcessPoolExecutor(max_workers=jobs) as ex:
@@ -143,20 +179,32 @@ def main():
         masks, objs, cache = loaded[0]["masks"], loaded[0]["objs"], float(loaded[0]["cache"])
         np.save(run_dir / f"{algo}_masks.npy", masks)
         np.save(run_dir / f"{algo}_objectives.npy", objs)
+        curves = [d["curve"] for d in loaded if "curve" in d]
+        if curves:
+            np.save(run_dir / f"{algo}_curves.npy", np.vstack(curves))
+        # a copy under the arm tag, so an ablation run cannot overwrite the
+        # headline run's fronts
+        np.save(run_dir / f"{algo}_objectives__{tag}.npy", objs)
 
         s = evaluate.summarise_front(objs, masks, X.shape[1])
         s.update(algorithm=algo, runs=n_runs, seconds=round(time.time() - t0, 1),
-                 cache_hit_rate=round(cache, 3), estimator=args.estimator)
+                 cache_hit_rate=round(cache, 3), estimator=args.estimator,
+                 transfer=args.transfer, leader_scale=args.leader_scale,
+                 ga_mut=args.ga_mut)
         summary.append(s)
         print(f"{algo:>8}: hv {np.mean(hv[algo]):.4f} +/- {np.std(hv[algo], ddof=1) if n_runs > 1 else 0:.4f} "
               f"| knee {s['knee_features']} feats @ {s['knee_accuracy']:.4f} "
               f"| {s['seconds']}s | cache {s['cache_hit_rate']:.0%}")
 
     comparison = evaluate.compare_methods(hv, reference="mo_tso")
-    with open(run_dir / "results.json", "w", encoding="utf-8") as f:
-        json.dump({"summary": summary, "comparison": comparison,
-                   "hypervolumes": {k: list(map(float, v)) for k, v in hv.items()}},
-                  f, indent=2)
+    payload = {"transfer": args.transfer, "estimator": args.estimator,
+               "leader_scale": args.leader_scale, "ga_mut": args.ga_mut,
+               "n_pop": n_pop, "n_iter": n_iter, "runs": n_runs,
+               "summary": summary, "comparison": comparison,
+               "hypervolumes": {k: list(map(float, v)) for k, v in hv.items()}}
+    for fname in ("results.json", f"results__{tag}.json"):
+        with open(run_dir / fname, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
 
     print("\nWilcoxon signed-rank vs mo_tso:")
     for row in comparison:
