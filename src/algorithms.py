@@ -11,15 +11,33 @@ it" is not an answer.
 
 import numpy as np
 
-from .search import (Archive, binarise, dominates, ensure_nonempty,
-                     non_dominated_sort, crowding_distance)
+from .search import (Archive, as_position, binarise, dominates,
+                     ensure_nonempty, non_dominated_sort, crowding_distance,
+                     s_transfer)
+
+
+# Children differ from parents by GA_MUT_SCALE bits on average. The textbook
+# default of 1/D means one bit in 2048, so the feature COUNT barely moves and
+# the GA searches accuracy at a nearly fixed subset size - a vertical Pareto
+# front. Raise it to let the size axis be searched too.
+GA_MUT_SCALE = 1.0
 
 
 def _init(fitness, n_pop, rng, init_rate=0.1):
+    """
+    Start sparse, and start CONSISTENT.
+
+    The continuous position and the binary mask have to agree at iteration
+    0. Drawing the mask at 10% density while the position is uniform noise
+    means the first binarisation throws the sparse start away and jumps
+    straight to 50%.
+    """
     D = fitness.D
-    masks = ensure_nonempty((rng.random((n_pop, D)) < init_rate).astype(int), rng)
+    bias = float(np.log(init_rate / (1.0 - init_rate)))
+    pos = bias + rng.uniform(-1.0, 1.0, (n_pop, D))
+    masks = ensure_nonempty((rng.random((n_pop, D)) < s_transfer(pos)).astype(int), rng)
     F = np.array([fitness(m) for m in masks])
-    return masks, F
+    return pos, masks, F
 
 
 def _elitist_replace(masks, F, new_masks, new_F):
@@ -48,8 +66,7 @@ def mo_tso(fitness, n_pop=30, n_iter=100, archive_cap=100, seed=0,
     rng = np.random.default_rng(seed)
     D = fitness.D
 
-    pos = rng.uniform(-2, 2, (n_pop, D))
-    masks, F = _init(fitness, n_pop, rng)
+    pos, masks, F = _init(fitness, n_pop, rng)
 
     archive = Archive(cap=archive_cap)
     archive.update(masks, F)
@@ -68,8 +85,7 @@ def mo_tso(fitness, n_pop=30, n_iter=100, archive_cap=100, seed=0,
                 new_pos[i] = rng.uniform(-2, 2, D)
                 continue
 
-            leader_mask = archive.leader(rng)
-            leader_pos = np.where(leader_mask == 1, 1.0, -1.0)
+            leader_pos = as_position(archive.leader(rng))
 
             if rng.random() < 0.5:
                 # spiral foraging
@@ -88,9 +104,12 @@ def mo_tso(fitness, n_pop=30, n_iter=100, archive_cap=100, seed=0,
                 else:
                     new_pos[i] = tf * p ** 2 * pos[i]
 
+        prev_pos = pos
         pos = np.clip(new_pos, -4, 4)
+        step = pos - prev_pos
         new_masks = ensure_nonempty(
-            np.array([binarise(pos[i], masks[i], rng) for i in range(n_pop)]), rng)
+            np.array([binarise(pos[i], masks[i], rng, step=step[i])
+                      for i in range(n_pop)]), rng)
         new_F = np.array([fitness(m) for m in new_masks])
 
         masks, F = _elitist_replace(masks, F, new_masks, new_F)
@@ -99,7 +118,8 @@ def mo_tso(fitness, n_pop=30, n_iter=100, archive_cap=100, seed=0,
 
         if verbose and t % 20 == 0:
             print(f"    iter {t:3d} | front {len(archive.F):3d} "
-                  f"| best err {archive.F[:, 0].min():.4f}")
+                  f"| best err {archive.F[:, 0].min():.4f} "
+                  f"| density {masks.mean():.3f}")
 
     X, Fout = archive.sorted_front()
     return X, Fout, history
@@ -113,8 +133,8 @@ def mo_pso(fitness, n_pop=30, n_iter=100, archive_cap=100, seed=0,
     rng = np.random.default_rng(seed)
     D = fitness.D
 
+    pos, masks, F = _init(fitness, n_pop, rng)
     vel = rng.uniform(-1, 1, (n_pop, D))
-    masks, F = _init(fitness, n_pop, rng)
     pbest, pbestF = masks.copy(), F.copy()
 
     archive = Archive(cap=archive_cap)
@@ -123,14 +143,18 @@ def mo_pso(fitness, n_pop=30, n_iter=100, archive_cap=100, seed=0,
 
     for t in range(1, n_iter + 1):
         for i in range(n_pop):
-            leader = archive.leader(rng)
+            leader_pos = as_position(archive.leader(rng))
             vel[i] = (w * vel[i]
-                      + c1 * rng.random(D) * (pbest[i] - masks[i])
-                      + c2 * rng.random(D) * (leader - masks[i]))
+                      + c1 * rng.random(D) * (as_position(pbest[i]) - pos[i])
+                      + c2 * rng.random(D) * (leader_pos - pos[i]))
         vel = np.clip(vel, -4, 4)
 
+        prev_pos = pos
+        pos = np.clip(pos + vel, -4, 4)
+        step = pos - prev_pos
         new_masks = ensure_nonempty(
-            np.array([binarise(vel[i], masks[i], rng) for i in range(n_pop)]), rng)
+            np.array([binarise(pos[i], masks[i], rng, step=step[i])
+                      for i in range(n_pop)]), rng)
         new_F = np.array([fitness(m) for m in new_masks])
 
         for i in range(n_pop):
@@ -155,9 +179,9 @@ def mo_ga(fitness, n_pop=30, n_iter=100, archive_cap=100, seed=0,
     """NSGA-II: non-dominated sorting plus crowding distance selection."""
     rng = np.random.default_rng(seed)
     D = fitness.D
-    p_mut = p_mut if p_mut is not None else 1.0 / D
+    p_mut = p_mut if p_mut is not None else GA_MUT_SCALE / D
 
-    masks, F = _init(fitness, n_pop, rng)
+    _, masks, F = _init(fitness, n_pop, rng)
     archive = Archive(cap=archive_cap)
     archive.update(masks, F)
     history = []
@@ -221,8 +245,7 @@ def mo_gwo(fitness, n_pop=30, n_iter=100, archive_cap=100, seed=0, verbose=False
     rng = np.random.default_rng(seed)
     D = fitness.D
 
-    pos = rng.uniform(-2, 2, (n_pop, D))
-    masks, F = _init(fitness, n_pop, rng)
+    pos, masks, F = _init(fitness, n_pop, rng)
 
     archive = Archive(cap=archive_cap)
     archive.update(masks, F)
@@ -230,9 +253,7 @@ def mo_gwo(fitness, n_pop=30, n_iter=100, archive_cap=100, seed=0, verbose=False
 
     for t in range(1, n_iter + 1):
         a = 2 - 2 * (t / n_iter)
-        leaders = np.array([
-            np.where(archive.leader(rng) == 1, 1.0, -1.0) for _ in range(3)
-        ])
+        leaders = np.array([as_position(archive.leader(rng)) for _ in range(3)])
 
         new_pos = np.zeros_like(pos)
         for i in range(n_pop):
@@ -243,9 +264,12 @@ def mo_gwo(fitness, n_pop=30, n_iter=100, archive_cap=100, seed=0, verbose=False
                 acc += L - A * np.abs(C * L - pos[i])
             new_pos[i] = acc / 3.0
 
+        prev_pos = pos
         pos = np.clip(new_pos, -4, 4)
+        step = pos - prev_pos
         new_masks = ensure_nonempty(
-            np.array([binarise(pos[i], masks[i], rng) for i in range(n_pop)]), rng)
+            np.array([binarise(pos[i], masks[i], rng, step=step[i])
+                      for i in range(n_pop)]), rng)
         new_F = np.array([fitness(m) for m in new_masks])
 
         masks, F = _elitist_replace(masks, F, new_masks, new_F)
