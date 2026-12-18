@@ -1,5 +1,3 @@
-"""Config loading. Every script starts here so nothing is hard-coded."""
-
 import os
 import random
 from pathlib import Path

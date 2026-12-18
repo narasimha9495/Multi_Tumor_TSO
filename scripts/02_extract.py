@@ -1,14 +1,3 @@
-"""
-Extract deep features once and cache them to .npy.
-
-This is the only stage that wants a GPU. Everything after it reads these
-arrays, so run this on Kaggle or Colab, download the .npy files, and the
-whole team can iterate on the search locally.
-
-    python scripts/02_extract.py
-    python scripts/02_extract.py --backbone dummy
-"""
-
 import argparse
 import sys
 from pathlib import Path

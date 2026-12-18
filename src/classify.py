@@ -29,6 +29,11 @@ class TumorClassifier:
         self.model.fit(Xs, y)
         return self
 
+    @property
+    def classes_(self):
+        """Label for each column of predict_proba, in column order."""
+        return self.model.classes_
+
     def predict_proba(self, X):
         return self.model.predict_proba(self.scaler.transform(X[:, self.mask]))
 
@@ -38,9 +43,14 @@ class TumorClassifier:
 
         A prediction whose top probability falls below the threshold is
         flagged rather than guessed - that case goes to a pathologist.
+
+        argmax gives the COLUMN index, not the label. Those coincide only
+        when every class appears in training and the labels are 0..n-1;
+        with any class absent, every prediction past the gap is shifted by
+        one and the confusion matrix looks subtly, silently wrong.
         """
         proba = self.predict_proba(X)
-        labels = np.argmax(proba, axis=1)
+        labels = self.model.classes_[np.argmax(proba, axis=1)]
         conf = proba.max(axis=1)
         uncertain = conf < threshold if threshold is not None else np.zeros(len(X), bool)
         return labels, conf, uncertain

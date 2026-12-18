@@ -1,25 +1,13 @@
-"""
-Backbone registry and feature extraction.
-
-Extraction is the only GPU stage. Its whole purpose is to run ONCE and
-write .npy files; everything downstream reads those arrays and runs on a
-laptop. Adding a new backbone means adding one entry to BACKBONES.
-"""
-
 from pathlib import Path
 
 import numpy as np
 from tqdm import tqdm
-
-# name -> (hf_or_tv_id, feature_dim, needs_auth)
 BACKBONES = {
     "resnet50":  ("torchvision/resnet50",     2048, False),
     "uni2":      ("MahmoodLab/UNI2-h",        1536, True),
     "virchow2":  ("paige-ai/Virchow2",        2560, True),
     "dummy":     ("none",                      256, False),
 }
-
-
 def feature_dim(name):
     if name not in BACKBONES:
         raise KeyError(f"Unknown backbone {name!r}. Known: {list(BACKBONES)}")

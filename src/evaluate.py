@@ -5,8 +5,9 @@ one operating solution, and the per-class metrics that actually matter.
 
 import numpy as np
 from scipy.stats import wilcoxon
-from sklearn.metrics import (balanced_accuracy_score, classification_report,
-                             cohen_kappa_score, confusion_matrix, f1_score)
+from sklearn.metrics import (accuracy_score, balanced_accuracy_score,
+                             classification_report, cohen_kappa_score,
+                             confusion_matrix, f1_score)
 
 
 def hypervolume_2d(F, ref=(1.0, 1.0)):
@@ -83,11 +84,33 @@ def compare_methods(hv_by_method, reference="mo_tso"):
     return rows
 
 
+def top_k_accuracy(y_true, proba, classes, k=5):
+    """Fraction of samples whose true class is in the k highest-scoring.
+
+    Pathology papers usually report Acc@1 alongside Acc@5, because several
+    of the 31 types are genuinely hard to tell apart on a single tile.
+    """
+    classes = np.asarray(classes)
+    k = min(k, proba.shape[1])
+    topk = np.argsort(-proba, axis=1)[:, :k]
+    return float((classes[topk] == np.asarray(y_true)[:, None]).any(1).mean())
+
+
 def classification_metrics(y_true, y_pred, labels=None):
-    """Per-class, not overall accuracy. TCGA classes are badly imbalanced."""
+    """
+    Both accuracies, deliberately.
+
+    Balanced accuracy averages per-class recall and is the honest measure
+    on these badly imbalanced classes. Overall accuracy is what most
+    published work on this dataset reports, so omitting it invites readers
+    to compare a balanced figure against an unbalanced one and conclude
+    the method is worse than it is. Report the pair.
+    """
     return {
+        "accuracy": float(accuracy_score(y_true, y_pred)),
         "balanced_accuracy": balanced_accuracy_score(y_true, y_pred),
         "macro_f1": f1_score(y_true, y_pred, average="macro"),
+        "weighted_f1": f1_score(y_true, y_pred, average="weighted"),
         "cohen_kappa": cohen_kappa_score(y_true, y_pred),
         "confusion_matrix": confusion_matrix(y_true, y_pred).tolist(),
         "report": classification_report(y_true, y_pred, target_names=labels,

@@ -1,10 +1,3 @@
-"""
-Macenko stain normalisation and the tissue-content check.
-
-Pure numpy so the pipeline does not depend on torchstain being installed;
-swap in torchstain later if you want the GPU path.
-"""
-
 import numpy as np
 
 
