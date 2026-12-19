@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Multi-Tumour Classification — ResNet50-TSO</title>
+<style>
+  :root{
+    --ink:#16191d; --muted:#5c6570; --faint:#8a929c;
+    --line:#e3e7ec; --bg:#f6f8fa; --card:#fff;
+    --blue:#257de0; --green:#00b894; --orange:#f47230; --amber:#f2a600;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{background:var(--bg);color:var(--ink);
+    font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  header{background:var(--card);border-bottom:1px solid var(--line);padding:22px 28px}
+  .wrap{max-width:1040px;margin:0 auto}
+  h1{margin:0 0 3px;font-size:20px;letter-spacing:-.25px}
+  .sub{color:var(--muted);font-size:13px}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+  .chip{background:var(--bg);border:1px solid var(--line);border-radius:999px;
+    padding:4px 12px;font-size:12px;color:var(--muted);white-space:nowrap}
+  .chip b{color:var(--ink);font-weight:650}
+  main{max-width:1040px;margin:0 auto;padding:22px 28px 70px}
+  .tabs{display:flex;gap:6px;margin-bottom:18px;flex-wrap:wrap}
+  .tab{border:1px solid var(--line);background:var(--card);border-radius:9px;
+    padding:9px 17px;font-size:14px;cursor:pointer;color:var(--muted);font-family:inherit}
+  .tab[aria-selected="true"]{background:var(--blue);border-color:var(--blue);
+    color:#fff;font-weight:650}
+  .tab:disabled{opacity:.45;cursor:not-allowed}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;
+    padding:20px;margin-bottom:16px}
+  label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}
+  select,input[type=file]{width:100%;padding:9px 10px;border:1px solid var(--line);
+    border-radius:8px;font-size:14px;background:var(--card);color:var(--ink);
+    font-family:inherit}
+  button.go{background:var(--blue);color:#fff;border:0;border-radius:8px;
+    padding:10px 20px;font-size:14px;font-weight:650;cursor:pointer;
+    margin-top:12px;font-family:inherit}
+  button.go:disabled{opacity:.5;cursor:not-allowed}
+  .verdict{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;
+    padding-bottom:14px;border-bottom:1px solid var(--line);margin-bottom:16px}
+  .verdict .big{font-size:23px;font-weight:650;letter-spacing:-.35px}
+  .meta{color:var(--muted);font-size:13px}
+  .pill{font-size:12px;font-weight:650;border-radius:999px;padding:3px 11px;color:#fff}
+  .ok{background:var(--green)} .no{background:var(--orange)}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:26px}
+  @media(max-width:760px){.grid{grid-template-columns:1fr}}
+  h3{font-size:11px;text-transform:uppercase;letter-spacing:.7px;
+    color:var(--faint);margin:0 0 11px;font-weight:700}
+  .row{display:flex;align-items:center;gap:10px;margin-bottom:7px;font-size:13px}
+  .row .lab{flex:0 0 44%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .bar{flex:1;height:7px;background:var(--bg);border-radius:4px;overflow:hidden}
+  .bar i{display:block;height:100%;background:var(--blue);border-radius:4px}
+  .bar i.alt{background:var(--amber)}
+  .num{flex:0 0 48px;text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)}
+  .note{font-size:12px;color:var(--muted);margin-top:14px;line-height:1.5}
+  .err{color:var(--orange);font-size:13.5px}
+  .dim{color:var(--muted)}
+  .thumbs{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+  .thumbs figure{margin:0;width:92px}
+  .thumbs img{width:92px;height:92px;object-fit:cover;border-radius:7px;
+    border:1px solid var(--line);display:block}
+  .thumbs figcaption{font-size:10.5px;color:var(--muted);margin-top:4px;
+    line-height:1.3;word-break:break-word}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  td,th{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
+  th{font-size:11px;text-transform:uppercase;letter-spacing:.6px;color:var(--faint)}
+  .classlist{display:flex;flex-wrap:wrap;gap:6px}
+  .warn{background:#fff6ec;border:1px solid #f6c89a;border-radius:9px;
+    padding:12px 14px;margin-bottom:14px;font-size:13px;color:#8a4a12}
+  .warn b{color:#6d3a0e}
+  .classlist span{background:var(--bg);border:1px solid var(--line);
+    border-radius:6px;padding:3px 9px;font-size:12px}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>Multi-Tumour Classification &mdash; ResNet50-TSO</h1>
+  <div class="sub">Multi-objective Tuna Swarm Optimisation for feature selection on pan-cancer histopathology</div>
+  <div class="chips" id="chips"><span class="chip">loading&hellip;</span></div>
+</div></header>
+
+<main>
+  <div class="tabs" role="tablist">
+    <button class="tab" data-pane="pDiag" role="tab" aria-selected="true">Diagnose</button>
+    <button class="tab" data-pane="pBrowse" role="tab" aria-selected="false">Browse test cases</button>
+    <button class="tab" data-pane="pModel" role="tab" aria-selected="false">Model</button>
+  </div>
+
+  <section id="pDiag">
+    <div class="card">
+      <label for="file">Tissue tiles from one case &mdash; select several for a case-level diagnosis</label>
+      <input type="file" id="file" accept="image/*" multiple>
+      <div class="thumbs" id="thumbs"></div>
+      <button class="go" id="send" disabled>Diagnose</button>
+      <div class="note" id="upNote"></div>
+    </div>
+    <div id="dout"></div>
+  </section>
+
+  <section id="pBrowse" hidden>
+    <div class="card">
+      <label for="pat">Patient from the held-out test split</label>
+      <select id="pat"><option>loading&hellip;</option></select>
+      <button class="go" id="go">Diagnose</button>
+      <div class="note">Every tile belonging to this patient is classified and the
+        probabilities averaged into one diagnosis. These are the stored features the
+        reported results were computed from, so this needs no GPU and no torch.</div>
+    </div>
+    <div id="out"></div>
+  </section>
+
+  <section id="pModel" hidden><div class="card" id="modelCard">loading&hellip;</div></section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c =>
+  ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pct = v => (v*100).toFixed(1) + '%';
+let INFO = null;
+
+function bars(items, alt){
+  return items.map(d => `<div class="row">
+    <span class="lab" title="${esc(d.label)}">${esc(d.label)}</span>
+    <span class="bar"><i class="${alt?'alt':''}" style="width:${(d.p*100).toFixed(1)}%"></i></span>
+    <span class="num">${pct(d.p)}</span></div>`).join('');
+}
+
+function verdict(d){
+  const ood = d.ood && d.ood.out_of_distribution
+    ? `<div class="warn"><b>These images don't look like the tissue this model was
+       trained on.</b> Typicality ${d.ood.score} against a normal range up to
+       ${d.ood.typical_range}. A softmax classifier always returns some answer, so
+       treat what follows as meaningless rather than as a diagnosis.</div>`
+    : '';
+  const truth = d.truth
+    ? `<span class="pill ${d.correct?'ok':'no'}">${d.correct?'correct':'incorrect'}</span>
+       <span class="meta">ground truth ${esc(d.truth)} &middot; </span>`
+    : '';
+  return `<div class="card">${ood}
+    <div class="verdict"><span class="big">${esc(d.prediction)}</span>${truth}
+      <span class="meta">${d.n_tiles} tile${d.n_tiles===1?'':'s'} &middot;
+        confidence ${pct(d.confidence)}</span></div>
+    <div class="grid">
+      <div><h3>Averaged probability</h3>${bars(d.top5)}</div>
+      <div><h3>Per-tile votes</h3>${bars(d.tile_votes.map(v =>
+        ({label:`${v.label} (${v.tiles})`, p:v.share})), true)}</div>
+    </div>
+    <div class="note">${esc(d.note || 'Left: tile probabilities averaged, then argmax \u2014 that is the diagnosis. Right: how individual tiles voted. The two disagreeing is normal; tumour tissue is heterogeneous and some tiles carry little signal.')}</div>
+  </div>`;
+}
+
+async function jget(u){
+  const r = await fetch(u);
+  const d = await r.json().catch(() => ({detail:`HTTP ${r.status}`}));
+  if(!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+  return d;
+}
+
+async function boot(){
+  try{ INFO = await jget('/api/info'); }
+  catch(e){
+    $('#chips').innerHTML = `<span class="chip err">${esc(e.message)}</span>`;
+    $('#modelCard').innerHTML = `<div class="err">${esc(e.message)}</div>`;
+    return;
+  }
+  $('#chips').innerHTML = [
+    ['Features', `${INFO.n_features} / ${INFO.total_features}`],
+    ['Reduction', INFO.reduction_pct + '%'],
+    ['Cancer types', INFO.n_classes],
+    ['Case accuracy', pct(INFO.patient_accuracy)],
+    ['Tile accuracy', pct(INFO.tile_accuracy)],
+    ['Test cases', INFO.n_test_patients.toLocaleString()],
+  ].map(([k,v]) => `<span class="chip">${k} <b>${esc(v)}</b></span>`).join('');
+
+  const t = [...document.querySelectorAll('.tab')].find(b => b.dataset.pane==='pDiag');
+  if(!INFO.upload_enabled){ t.disabled = true; selectTab('pBrowse'); }
+  $('#upNote').innerHTML = INFO.upload_enabled
+    ? `Encoded with the same backbone and transforms as the offline pipeline
+       (ResNet50, IMAGENET1K_V2), then rounded through float16 to match the
+       stored features. Up to ${INFO.max_tiles} tiles.`
+    : `<span class="err">Disabled: torch and torchvision are not installed.</span>
+       Browse needs neither. To enable: <code>pip install torch torchvision
+       --index-url https://download.pytorch.org/whl/cpu</code>`;
+
+  $('#modelCard').innerHTML = `
+    <h3>Model card</h3>
+    <table>
+      <tr><th>Backbone</th><td>${esc(INFO.backbone)} (frozen, ImageNet V2 weights)</td></tr>
+      <tr><th>Selector</th><td>${esc(INFO.algorithm)}, run ${INFO.run_index} of 30 (median hypervolume)</td></tr>
+      <tr><th>Features</th><td>${INFO.n_features} of ${INFO.total_features}
+        &mdash; ${INFO.reduction_pct}% discarded</td></tr>
+      <tr><th>Tile accuracy</th><td>${pct(INFO.tile_accuracy)}</td></tr>
+      <tr><th>Case accuracy</th><td>${pct(INFO.patient_accuracy)}</td></tr>
+      <tr><th>Test set</th><td>${INFO.n_test_tiles.toLocaleString()} tiles from
+        ${INFO.n_test_patients.toLocaleString()} patients, patient-disjoint from training</td></tr>
+      <tr><th>Run tag</th><td class="dim">${esc(INFO.tag)}</td></tr>
+    </table>
+    <h3 style="margin-top:22px">Cancer types recognised (${INFO.n_classes})</h3>
+    <div class="classlist">${INFO.class_names.map(n =>
+      `<span>${esc(n)}</span>`).join('')}</div>
+    <div class="note">Research software. Not a diagnostic device and not validated
+      for clinical use.</div>`;
+
+  try{
+    const r = await jget('/api/patients?limit=500');
+    $('#pat').innerHTML = r.patients.map(p =>
+      `<option value="${esc(p.id)}">${esc(p.id)} &mdash; ${p.tiles} tiles</option>`).join('');
+  }catch(e){ $('#pat').innerHTML = `<option>${esc(e.message)}</option>`; }
+}
+
+$('#go').onclick = async () => {
+  $('#out').innerHTML = '<div class="card dim">classifying tiles&hellip;</div>';
+  try{ $('#out').innerHTML = verdict(await jget('/api/patient/'+encodeURIComponent($('#pat').value))); }
+  catch(e){ $('#out').innerHTML = `<div class="card err">${esc(e.message)}</div>`; }
+};
+
+$('#file').onchange = e => {
+  const fs = [...e.target.files];
+  $('#send').disabled = !fs.length;
+  $('#thumbs').innerHTML = fs.slice(0, 24).map(f =>
+    `<figure><img src="${URL.createObjectURL(f)}" alt="">
+     <figcaption>${esc(f.name.slice(0,22))}</figcaption></figure>`).join('')
+    + (fs.length > 24 ? `<figure><figcaption>+${fs.length-24} more</figcaption></figure>` : '');
+};
+
+$('#send').onclick = async () => {
+  const fs = [...$('#file').files];
+  if(!fs.length) return;
+  $('#send').disabled = true;
+  $('#dout').innerHTML = `<div class="card dim">encoding ${fs.length} tile${fs.length===1?'':'s'}&hellip;</div>`;
+  const fd = new FormData();
+  fs.forEach(f => fd.append('files', f));
+  try{
+    const r = await fetch('/api/diagnose', {method:'POST', body:fd});
+    const d = await r.json();
+    if(!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+    $('#dout').innerHTML = verdict(d) + `<div class="card">
+      <h3>Per tile</h3><table>
+      <tr><th>File</th><th>Prediction</th><th>Confidence</th></tr>
+      ${d.per_tile.map(t => `<tr><td>${esc(t.name)}</td>
+        <td>${esc(t.label)}</td><td>${pct(t.p)}</td></tr>`).join('')}
+      </table></div>`;
+  }catch(e){ $('#dout').innerHTML = `<div class="card err">${esc(e.message)}</div>`; }
+  $('#send').disabled = false;
+};
+
+function selectTab(pane){
+  document.querySelectorAll('.tab').forEach(b => {
+    const on = b.dataset.pane === pane;
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+    $('#'+b.dataset.pane).hidden = !on;
+  });
+}
+document.querySelectorAll('.tab').forEach(b =>
+  b.onclick = () => { if(!b.disabled) selectTab(b.dataset.pane); });
+boot();
+</script>
+</body>
+</html>
