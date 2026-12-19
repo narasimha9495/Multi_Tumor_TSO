@@ -1,0 +1,109 @@
+{
+  "transfer": "s_position",
+  "estimator": "centroid",
+  "n_pop": 20,
+  "n_iter": 8,
+  "runs": 2,
+  "summary": [
+    {
+      "front_size": 26,
+      "hypervolume": 0.24609670220044116,
+      "knee_features": 603,
+      "knee_accuracy": 0.2569973710779154,
+      "reduction_pct": 70.556640625,
+      "best_accuracy": 0.28108213913084046,
+      "fewest_features": 33,
+      "algorithm": "mo_tso",
+      "runs": 2,
+      "seconds": 0.0,
+      "cache_hit_rate": 0.0,
+      "estimator": "centroid",
+      "transfer": "s_position"
+    },
+    {
+      "front_size": 12,
+      "hypervolume": 0.22366313969183318,
+      "knee_features": 209,
+      "knee_accuracy": 0.20167005728263587,
+      "reduction_pct": 89.794921875,
+      "best_accuracy": 0.25356250129140356,
+      "fewest_features": 205,
+      "algorithm": "mo_pso",
+      "runs": 2,
+      "seconds": 0.0,
+      "cache_hit_rate": 0.0,
+      "estimator": "centroid",
+      "transfer": "s_position"
+    },
+    {
+      "front_size": 3,
+      "hypervolume": 0.19199883970471723,
+      "knee_features": 183,
+      "knee_accuracy": 0.189140976858453,
+      "reduction_pct": 91.064453125,
+      "best_accuracy": 0.2107720792645057,
+      "fewest_features": 182,
+      "algorithm": "mo_ga",
+      "runs": 2,
+      "seconds": 0.0,
+      "cache_hit_rate": 0.133,
+      "estimator": "centroid",
+      "transfer": "s_position"
+    },
+    {
+      "front_size": 14,
+      "hypervolume": 0.2241389605444115,
+      "knee_features": 209,
+      "knee_accuracy": 0.20167005728263587,
+      "reduction_pct": 89.794921875,
+      "best_accuracy": 0.2538032810123272,
+      "fewest_features": 205,
+      "algorithm": "mo_gwo",
+      "runs": 2,
+      "seconds": 0.0,
+      "cache_hit_rate": 0.0,
+      "estimator": "centroid",
+      "transfer": "s_position"
+    }
+  ],
+  "comparison": [
+    {
+      "method": "mo_tso",
+      "hv_mean": 0.23879789528424625,
+      "hv_std": 0.010322071730025396
+    },
+    {
+      "method": "mo_pso",
+      "hv_mean": 0.2229518765498575,
+      "hv_std": 0.0010058779817981138
+    },
+    {
+      "method": "mo_ga",
+      "hv_mean": 0.19379699147583168,
+      "hv_std": 0.002542970621915234
+    },
+    {
+      "method": "mo_gwo",
+      "hv_mean": 0.21576441914920222,
+      "hv_std": 0.011843390019759847
+    }
+  ],
+  "hypervolumes": {
+    "mo_tso": [
+      0.24609670220044116,
+      0.23149908836805133
+    ],
+    "mo_pso": [
+      0.22366313969183318,
+      0.22224061340788182
+    ],
+    "mo_ga": [
+      0.19199883970471723,
+      0.1955951432469461
+    ],
+    "mo_gwo": [
+      0.2241389605444115,
+      0.20738987775399295
+    ]
+  }
+}
